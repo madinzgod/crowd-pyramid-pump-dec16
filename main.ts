@@ -21,7 +21,7 @@ const WINDOW = 25;
 const AGE_LO = 60;
 const AGE_HI = 900;
 const RES_LO = 1 * SOL;
-const RES_HI = 12 * SOL;
+const RES_HI = 20 * SOL;
 const MIN_BUYERS = 8;
 const MIN_BUYS = 6;
 const NET_ABS = 5 * SOL;
@@ -30,10 +30,10 @@ const PC_LO = 0.1;
 const CREATOR_DUMP = 4 * SOL;
 // --- sizing / pyramid
 const CLIP = 0.3 * SOL;
-const MAX_POSITION_COST = 1.5 * SOL;
+const MAX_POSITION_COST = 1.0 * SOL;
 const MAX_EXPOSURE = 7.2 * SOL;
 const ADD_GAP = 8;
-const ADD_GAIN = 0.08;
+const ADD_GAIN = 0; // add while flow confirms, even before price runs: averaging into proven demand
 const ADD_FRAC = 0.6;
 const ADD_MIN = 0.12 * SOL;
 // --- exits
