@@ -32,20 +32,20 @@ const CREATOR_DUMP = 4 * SOL;
 const CLIP = 0.5 * SOL;
 const MAX_POSITION_COST = 2.0 * SOL;
 const MAX_EXPOSURE = 8.0 * SOL;
-const ADD_GAP = 2; // near-continuous pyramid: latency is 2 slots, so confirm-and-add every other batch
+const ADD_GAP = 1; // continuous pyramid: add every batch while flow confirms
 const ADD_GAIN = 0; // add while flow confirms, even before price runs: averaging into proven demand
 const ADD_FRAC = 1.0;
-const ADD_MIN = 0.12 * SOL;
+const ADD_MIN = 0.3 * SOL;
 // --- exits
-const STOP = 0.08;
-const FLOW_DEATH = 0.12 * SOL;
-const TRAIL_ARM = 0.35;
-const TRAIL1 = 0.25;
-const TRAIL2 = 0.32;
-const TRAIL3 = 0.42;
+const STOP = 0.06;
+const FLOW_DEATH = 99 * SOL; // disabled: let the trailing stop decide
+const TRAIL_ARM = 0.5;
+const TRAIL1 = 0.4;
+const TRAIL2 = 0.5;
+const TRAIL3 = 0.6;
 const PARTIAL1 = 0; // no partial locks: the tail pays only if the runner stays whole
 const PARTIAL2 = 0;
-const STALE = 400;
+const STALE = 700;
 const MAX_HOLD = 2600;
 // --- guardrail scouts
 const SCOUT_SIZE = 12_000_000;
@@ -171,7 +171,7 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
     const sellAll = () => {
       orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: 2000 });
       meta.delete(mint);
-      m.cooldownUntil = slot + 350;
+      m.cooldownUntil = slot + 120;
     };
 
     if (pm.scout) { sellAll(); continue; }
@@ -179,7 +179,7 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
     if (held > 25 && f.net < -FLOW_DEATH && price < pm.peakPrice * 0.9) { sellAll(); continue; }
     const trail = gain > 2 ? TRAIL3 : gain > 0.8 ? TRAIL2 : gain > TRAIL_ARM ? TRAIL1 : 0;
     if (trail > 0 && price < pm.peakPrice * (1 - trail)) { sellAll(); continue; }
-    if (held > STALE) { sellAll(); continue; }
+    if (held > STALE && gain < 0.5) { sellAll(); continue; }
     if (held > MAX_HOLD && gain < 1) { sellAll(); continue; }
     if (PARTIAL1 > 0 && gain > PARTIAL1 && (pm.tookProfit & 1) === 0) {
       pm.tookProfit |= 1;
@@ -202,7 +202,7 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
       const want = Math.min(cap, Math.max(ADD_MIN, cost * ADD_FRAC),
         MAX_POSITION_COST - committedCost, MAX_EXPOSURE - exposure, freeCash * 0.5);
       if (want >= 0.03 * SOL) {
-        orders.push({ side: 'buy', mint, quote_lamports: BigInt(Math.floor(want)), max_slippage_bps: 2000 });
+        orders.push({ side: 'buy', mint, quote_lamports: BigInt(Math.floor(want)), max_slippage_bps: 3500 });
         pm.lastAddSlot = slot;
         exposure += want;
       }
@@ -219,17 +219,17 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
       const curve = state.curves.get(mint);
       if (!curve || curve.complete) continue;
       const m = info(mint);
-      if (m.entries >= 2 || slot < m.cooldownUntil) continue;
+      if (m.entries >= 3 || slot < m.cooldownUntil) continue;
       if (m.createdSlot === null) continue;
       const age = slot - m.createdSlot;
-      if (age < AGE_LO || age > AGE_HI) continue;
       const reserve = Number(curve.real_quote_reserves);
-      if (reserve < RES_LO || reserve > RES_HI) continue;
       if (m.creatorSold > CREATOR_DUMP) continue;
       const f = flow(m, slot, WINDOW);
-      if (f.buyers < MIN_BUYERS || f.buys < MIN_BUYS) continue;
-      if (f.net < Math.max(NET_ABS, NET_FRAC * reserve)) continue;
-      if (f.priceChange < PC_LO) continue;
+      // sleeve A: young strict ignition; sleeve B: second wind on an older, larger curve
+      const young = age >= AGE_LO && age <= AGE_HI && reserve >= RES_LO && reserve <= RES_HI &&
+        f.buyers >= MIN_BUYERS && f.buys >= MIN_BUYS &&
+        f.net >= Math.max(NET_ABS, NET_FRAC * reserve) && f.priceChange >= PC_LO;
+      if (!young) continue;
       const cap = Number(state.maxBuyLamports(mint));
       if (cap < 0.01 * SOL) continue;
       cands.push({ mint, score: f.net / SOL + f.buyers, cap });
@@ -240,7 +240,7 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
       if (slotsFree <= 0 || orders.length >= 12) break;
       const want = Math.min(c.cap, CLIP, freeCash * 0.22);
       if (want < 0.01 * SOL) continue;
-      orders.push({ side: 'buy', mint: c.mint, quote_lamports: BigInt(Math.floor(want)), max_slippage_bps: 2000 });
+      orders.push({ side: 'buy', mint: c.mint, quote_lamports: BigInt(Math.floor(want)), max_slippage_bps: 3500 });
       info(c.mint).entries++;
       meta.set(c.mint, { entrySlot: slot, peakPrice: priceOf(state, c.mint), lastAddSlot: slot, tookProfit: 0, scout: false });
       exposure += want;
